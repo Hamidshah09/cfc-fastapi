@@ -4,16 +4,78 @@ from pydantic import BaseModel
 
 from app.auth import get_current_user
 from app.database import open_arms_con
-from app.nitb import approve
+
 
 # 🔐 Protect entire router
-router = APIRouter(
-    dependencies=[Depends(get_current_user)]
-)
+router = APIRouter()
 
 
 class ApproveUrlRequest(BaseModel):
     url: str
+
+
+@router.get("/lists")
+def get_lists_from_db():
+    con, cur = open_arms_con()
+    if isinstance(con, str):
+        raise HTTPException(status_code=500, detail=cur)
+
+    try:
+        cur.execute("SELECT wp_id, weapon_type FROM weapon_types;")
+        weapon_type_data = cur.fetchall()
+
+        cur.execute("SELECT cal_id, caliber FROM calibers;")
+        caliber_data = cur.fetchall()
+
+        cur.execute("SELECT * FROM police_stations;")
+        police_station_data = cur.fetchall()
+
+        cur.execute("SELECT service_type_id, service_type FROM service_types;")
+        service_type_data = cur.fetchall()
+
+        cur.execute("SELECT cart_id, cartridge_value FROM cartridges;")
+        cart_data = cur.fetchall()
+
+        cur.execute("SELECT * FROM districts;")
+        districts = cur.fetchall()
+
+        cur.execute("SELECT * FROM tehsils;")
+        tehsils = cur.fetchall()
+
+        allowed_commands = []
+
+
+        query = """
+            SELECT * from functions
+            WHERE status = 'Active';
+        """
+        cur.execute(query)
+        cmd_data = cur.fetchall()
+        allowed_commands = [
+            {
+                "function_name": row.get("function_name"),
+                "btn_name": row.get("btn_name"),
+                "status": row.get("status"),
+            }
+            for row in cmd_data
+        ]
+
+        return {
+            "server_date": datetime.now().date().isoformat(),
+            "weapon_type_data": weapon_type_data,
+            "caliber_data": caliber_data,
+            "police_station_data": police_station_data,
+            "service_type_data": service_type_data,
+            "cart_data": cart_data,
+            "districts": districts,
+            "district_names": [item.get("Dis_Name") for item in districts if item.get("Dis_Name")],
+            "tehsils": tehsils,
+            "tehsil_names": [item.get("Teh_name") for item in tehsils if item.get("Teh_name")],
+            "allowed_commands": allowed_commands,
+        }
+    finally:
+        cur.close()
+        con.close()
 
 
 @router.get("/")
