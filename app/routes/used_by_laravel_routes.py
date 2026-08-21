@@ -208,107 +208,107 @@ def check_in_other_district(cnic: int):
             f"Punjab processing error: {str(e)}"
         )
 
-    try:
+    # try:
 
-        """
-        ----------------------------------------------------------------------
-        KPK Domicile Checking
-        ----------------------------------------------------------------------
-        """
+    #     """
+    #     ----------------------------------------------------------------------
+    #     KPK Domicile Checking
+    #     ----------------------------------------------------------------------
+    #     """
 
-        kpk_url = (
-            "https://cfc.kp.gov.pk/Domicile/"
-            f"Domicile/GetDomicileVerificationDetail?cnicDomNo={cnic}"
-        )
+    #     kpk_url = (
+    #         "https://cfc.kp.gov.pk/Domicile/"
+    #         f"Domicile/GetDomicileVerificationDetail?cnicDomNo={cnic}"
+    #     )
 
-        logger.info(f"Checking KPK domicile for CNIC: {cnic}")
+    #     logger.info(f"Checking KPK domicile for CNIC: {cnic}")
 
-        response = requests.get(
-            kpk_url,
-            headers=headers,
-            timeout=15
-        )
+    #     response = requests.get(
+    #         kpk_url,
+    #         headers=headers,
+    #         timeout=15
+    #     )
 
-        response.raise_for_status()
+    #     response.raise_for_status()
 
-        logger.info(
-            f"KPK Raw Response: {response.text}"
-        )
+    #     logger.info(
+    #         f"KPK Raw Response: {response.text}"
+    #     )
 
-        # IMPORTANT FIX
-        # Sometimes API returns JSON string instead of object
+    #     # IMPORTANT FIX
+    #     # Sometimes API returns JSON string instead of object
 
-        kp_dom_data = response.json()
+    #     kp_dom_data = response.json()
 
-        if isinstance(kp_dom_data, str):
+    #     if isinstance(kp_dom_data, str):
 
-            logger.warning(
-                "KPK API returned JSON string. Parsing again."
-            )
+    #         logger.warning(
+    #             "KPK API returned JSON string. Parsing again."
+    #         )
 
-            kp_dom_data = json.loads(kp_dom_data)
+    #         kp_dom_data = json.loads(kp_dom_data)
 
-        if not isinstance(kp_dom_data, dict):
+    #     if not isinstance(kp_dom_data, dict):
 
-            logger.error(
-                f"Unexpected KPK response type: {type(kp_dom_data)}"
-            )
+    #         logger.error(
+    #             f"Unexpected KPK response type: {type(kp_dom_data)}"
+    #         )
 
-            raise HTTPException(
-                status_code=502,
-                detail="Invalid response from KPK server"
-            )
+    #         raise HTTPException(
+    #             status_code=502,
+    #             detail="Invalid response from KPK server"
+    #         )
 
-        track_list = kp_dom_data.get("TrackListData", [])
+    #     track_list = kp_dom_data.get("TrackListData", [])
 
-        if isinstance(track_list, list) and len(track_list) > 0:
+    #     if isinstance(track_list, list) and len(track_list) > 0:
 
-            record = track_list[0]
+    #         record = track_list[0]
 
-            logger.info(
-                f"KPK domicile found for CNIC: {cnic}"
-            )
+    #         logger.info(
+    #             f"KPK domicile found for CNIC: {cnic}"
+    #         )
 
-            return {
-                "status": "success",
-                "source": "KPK",
-                "found": True,
-                "message": "Domicile record found in KPK",
-                "data": {
-                    "name": record.get("Dom_Name"),
-                    "status": record.get("DomicileStatus"),
-                    "date": record.get(
-                        "DomicileStatusDateFormatted"
-                    ),
-                    "district": record.get("DistrictName"),
-                    "tehsil": record.get("TehsilName"),
-                    "domicile_no": record.get("domicileNo")
-                }
-            }
+    #         return {
+    #             "status": "success",
+    #             "source": "KPK",
+    #             "found": True,
+    #             "message": "Domicile record found in KPK",
+    #             "data": {
+    #                 "name": record.get("Dom_Name"),
+    #                 "status": record.get("DomicileStatus"),
+    #                 "date": record.get(
+    #                     "DomicileStatusDateFormatted"
+    #                 ),
+    #                 "district": record.get("DistrictName"),
+    #                 "tehsil": record.get("TehsilName"),
+    #                 "domicile_no": record.get("domicileNo")
+    #             }
+    #         }
 
-    except requests.exceptions.Timeout:
+    # except requests.exceptions.Timeout:
 
-        logger.error(
-            f"KPK API timeout for CNIC: {cnic}"
-        )
+    #     logger.error(
+    #         f"KPK API timeout for CNIC: {cnic}"
+    #     )
 
-    except requests.exceptions.RequestException as e:
+    # except requests.exceptions.RequestException as e:
 
-        logger.error(
-            f"KPK API request error: {str(e)}"
-        )
+    #     logger.error(
+    #         f"KPK API request error: {str(e)}"
+    #     )
 
-    except json.JSONDecodeError as e:
+    # except json.JSONDecodeError as e:
 
-        logger.error(
-            f"KPK JSON decode error: {str(e)}"
-        )
+    #     logger.error(
+    #         f"KPK JSON decode error: {str(e)}"
+    #     )
 
-    except Exception as e:
+    # except Exception as e:
 
-        logger.exception(
-            f"KPK processing error: {str(e)}"
-        )
+    #     logger.exception(
+    #         f"KPK processing error: {str(e)}"
+    #     )
 
     """
     --------------------------------------------------------------------------
