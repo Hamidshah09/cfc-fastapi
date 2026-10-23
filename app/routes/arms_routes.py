@@ -1,3 +1,6 @@
+from contextlib import contextmanager
+from typing import List, Optional
+
 from fastapi import APIRouter, HTTPException, Query, Depends
 from datetime import datetime
 from pydantic import BaseModel
@@ -242,3 +245,226 @@ def generate_report(
     cur.close()
     con.close()
     return {"count": len(records), "data": records}
+
+
+# ---------------------------------------------------------------------------
+# Routes replacing direct DB access in operator_app.py (all require a JWT)
+# ---------------------------------------------------------------------------
+
+@contextmanager
+def arms_db():
+    con, cur = open_arms_con()
+    if isinstance(con, str):
+        raise HTTPException(status_code=500, detail=str(cur))
+    try:
+        yield con, cur
+    except HTTPException:
+        con.rollback()
+        raise
+    except Exception as e:
+        con.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cur.close()
+        con.close()
+
+
+class ChallanIn(BaseModel):
+    applicant_name: Optional[str] = None
+    cnic: Optional[str] = None
+    license_no: Optional[str] = None
+    request_type_id: int
+    weapon_type_id: Optional[int] = None
+    govt_fee: int
+    misc_fee: int
+    user_id: int
+    remarks: Optional[str] = None
+
+
+class IssueApplicationIn(BaseModel):
+    user_id: int
+    remarks: str
+
+
+class NeedApprovalIn(BaseModel):
+    applicant_id: int
+    cnic: Optional[str] = None
+    name: Optional[str] = None
+    license_no: Optional[str] = None
+    weapon_no: Optional[str] = None
+    request_type: Optional[str] = None
+    action: str = "Need approval"
+    operator: str
+    file_status: Optional[str] = None
+    url: str
+
+
+class NeedApprovalBatchIn(BaseModel):
+    items: List[NeedApprovalIn]
+
+
+class IdsIn(BaseModel):
+    ids: List[int]
+
+
+class TehsilDistrictIn(BaseModel):
+    tehsil_name: str
+    district_id: int
+
+
+class DistrictProvinceIn(BaseModel):
+    district_name: str
+    province_id: int
+
+
+@router.get("/allowed-commands")
+def get_allowed_commands(user_id: int, _user=Depends(get_current_user)):
+    with arms_db() as (con, cur):
+        cur.execute(
+            """
+            SELECT f.function_name, f.btn_name, a.status
+            FROM allowed_approvals AS a
+            JOIN functions AS f ON f.id = a.function_id
+            WHERE f.status = 'Active' AND a.status = 1 AND a.user_id = %s;
+            """,
+            (user_id,),
+        )
+        return {"data": cur.fetchall()}
+
+
+@router.post("/challans")
+def create_challan(payload: ChallanIn, _user=Depends(get_current_user)):
+    with arms_db() as (con, cur):
+        cur.execute(
+            """
+            INSERT INTO challans (applicant_name, cnic, license_no, request_type_id,
+                                  weapon_type_id, govt_fee, misc_fee, user_id, remarks)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s);
+            """,
+            (payload.applicant_name, payload.cnic, payload.license_no, payload.request_type_id,
+             payload.weapon_type_id, payload.govt_fee, payload.misc_fee, payload.user_id,
+             payload.remarks),
+        )
+        con.commit()
+        return {"status": "success", "challan_id": cur.lastrowid}
+
+
+@router.get("/challans/exists")
+def challan_exists(license_no: str, date: str = Query(..., description="YYYY-MM-DD"),
+                   _user=Depends(get_current_user)):
+    with arms_db() as (con, cur):
+        cur.execute(
+            "SELECT challan_id FROM challans WHERE license_no = %s AND DATE(created_at) = %s;",
+            (license_no, date),
+        )
+        return {"exists": len(cur.fetchall()) > 0}
+
+
+@router.get("/approved-applications")
+def get_approved_applications(
+    request_id: int,
+    cnic: Optional[str] = None,
+    name: Optional[str] = None,
+    _user=Depends(get_current_user),
+):
+    if not cnic and not name:
+        raise HTTPException(status_code=400, detail="cnic or name is required")
+
+    query = """
+        SELECT a.application_id, ap.name AS app_name, ap.cnic, c.caliber,
+               wt.weapon_type, r.request_type, s.service_type
+        FROM applications AS a
+        JOIN applicants AS ap ON a.applicant_id = ap.applicant_id
+        JOIN weapon_types AS wt ON a.weapon_type_id = wt.wp_id
+        JOIN calibers AS c ON a.caliber_id = c.cal_id
+        JOIN request_types AS r ON a.request_type_id = r.request_id
+        JOIN service_types AS s ON a.service_type_id = s.service_type_id
+        WHERE a.app_status_id = 4 AND r.request_id = %s AND """
+    if cnic:
+        query += "ap.cnic = %s"
+        params = (request_id, cnic)
+    else:
+        query += "ap.name = %s"
+        params = (request_id, name)
+
+    with arms_db() as (con, cur):
+        cur.execute(query, params)
+        return {"data": cur.fetchall()}
+
+
+@router.post("/applications/{application_id}/issue")
+def issue_application(application_id: int, payload: IssueApplicationIn,
+                      _user=Depends(get_current_user)):
+    with arms_db() as (con, cur):
+        cur.execute(
+            "INSERT INTO applications_history (application_id, user_id, remarks) VALUES (%s, %s, %s);",
+            (application_id, payload.user_id, payload.remarks),
+        )
+        cur.execute(
+            "UPDATE applications SET app_status_id = 8 WHERE application_id = %s;",
+            (application_id,),
+        )
+        con.commit()
+        return {"status": "success"}
+
+
+@router.post("/need-approvals")
+def create_need_approvals(payload: NeedApprovalBatchIn, _user=Depends(get_current_user)):
+    with arms_db() as (con, cur):
+        cur.executemany(
+            """
+            INSERT INTO need_approvals (applicant_id, cnic, name, license_no, weapon_no,
+                                        request_type, action, operator, file_status, url)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+            """,
+            [
+                (i.applicant_id, i.cnic, i.name, i.license_no, i.weapon_no,
+                 i.request_type, i.action, i.operator, i.file_status, i.url)
+                for i in payload.items
+            ],
+        )
+        con.commit()
+        return {"status": "success", "inserted": len(payload.items)}
+
+
+@router.get("/need-approvals")
+def list_need_approvals(_user=Depends(get_current_user)):
+    with arms_db() as (con, cur):
+        cur.execute("SELECT * FROM need_approvals WHERE file_status <> 'Approved';")
+        return {"data": cur.fetchall()}
+
+
+@router.post("/need-approvals/mark-approved")
+def mark_need_approvals_approved(payload: IdsIn, _user=Depends(get_current_user)):
+    if not payload.ids:
+        return {"status": "success", "updated": 0}
+    with arms_db() as (con, cur):
+        placeholders = ",".join(["%s"] * len(payload.ids))
+        cur.execute(
+            f"UPDATE need_approvals SET file_status = 'Approved', updated_at = %s WHERE id IN ({placeholders});",
+            (datetime.now(), *payload.ids),
+        )
+        con.commit()
+        return {"status": "success", "updated": cur.rowcount}
+
+
+@router.put("/tehsils/district")
+def set_tehsil_district(payload: TehsilDistrictIn, _user=Depends(get_current_user)):
+    with arms_db() as (con, cur):
+        cur.execute(
+            "UPDATE tehsils SET Dis_Id = %s WHERE Teh_name = %s;",
+            (payload.district_id, payload.tehsil_name),
+        )
+        con.commit()
+        return {"status": "success", "updated": cur.rowcount}
+
+
+@router.put("/districts/province")
+def set_district_province(payload: DistrictProvinceIn, _user=Depends(get_current_user)):
+    with arms_db() as (con, cur):
+        cur.execute(
+            "UPDATE districts SET Pro_Id = %s WHERE Dis_Name = %s;",
+            (payload.province_id, payload.district_name),
+        )
+        con.commit()
+        return {"status": "success", "updated": cur.rowcount}
