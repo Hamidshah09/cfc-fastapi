@@ -79,8 +79,8 @@ def issue_token(data: TokenRequest):
 
     # Fetch user from DB
     cur.execute(
-        "SELECT user_id, user_name, user_login, user_pass, role, user_status FROM users WHERE user_login = %s and user_pass = %s",
-        (data.username, data.password)
+        "SELECT user_id, user_name, user_login, user_pass, role, user_status FROM users WHERE LOWER(user_login) = %s and user_pass = %s",
+        (data.username.strip().lower(), data.password)
     )
     user = cur.fetchone()
 
