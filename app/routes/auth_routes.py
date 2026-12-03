@@ -72,7 +72,7 @@ class TokenRequest(BaseModel):
 
 @router.post("/token")
 def issue_token(data: TokenRequest):
-    con, cur = open_con()
+    con, cur = open_arms_con()
 
     if type(con) is str:
         raise HTTPException(status_code=500, detail=cur)
@@ -121,7 +121,13 @@ def issue_token(data: TokenRequest):
     return {
         "access_token": token,
         "token_type": "bearer",
-        "user": user,
+        "user": {
+            "user_id": user["user_id"],
+            "user_name": user["user_name"],
+            "user_login": user["user_login"],
+            "role": user["role"],
+            "user_status": user["user_status"],
+        },
         "allowed_modules":user_modules,
         "user_settings":user_settings
     }
