@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.auth import get_current_user
-from app.database import open_con
+from app.database import open_arms_con
 
 router = APIRouter()
 
@@ -24,14 +24,12 @@ class UserWrite(BaseModel):
     password: Optional[str] = Field(default=None, max_length=45)
     role: str = Field(min_length=1, max_length=15)
     user_status: str = Field(min_length=1, max_length=8)
-    user_type: str = Field(min_length=1, max_length=15)
-    main_user_id: Optional[int] = None
     permissions: dict[str, bool] = Field(default_factory=dict)
 
 
 @contextmanager
 def user_db():
-    con, cur = open_con()
+    con, cur = open_arms_con()
     if isinstance(con, str):
         raise HTTPException(status_code=500, detail=str(cur))
     try:
@@ -57,30 +55,6 @@ def _actor_id(cur, user):
     )
     actor = cur.fetchone()
     return actor["user_id"] if actor else None
-
-
-def _validate_user_type(user_type: str, main_user_id: Optional[int], user_id=None):
-    if user_type not in ("Main User", "Temporary User"):
-        raise HTTPException(status_code=400, detail="Invalid user type")
-    if user_type == "Main User":
-        return user_id
-    if main_user_id is None:
-        raise HTTPException(status_code=400, detail="A main user is required for temporary users")
-    return main_user_id
-
-
-def _validate_main_user(cur, user_type: str, main_user_id: Optional[int], user_id=None):
-    resolved_main_user_id = _validate_user_type(user_type, main_user_id, user_id)
-    if user_type == "Temporary User":
-        if main_user_id == user_id:
-            raise HTTPException(status_code=400, detail="A user cannot be their own main user")
-        cur.execute(
-            "SELECT user_id FROM users WHERE user_id = %s AND user_type = 'Main User'",
-            (resolved_main_user_id,),
-        )
-        if not cur.fetchone():
-            raise HTTPException(status_code=400, detail="Selected main user does not exist")
-    return resolved_main_user_id
 
 
 def _validate_permissions(cur, permissions):
@@ -125,14 +99,10 @@ def _write_history(cur, actor_id, remarks):
 def get_user_options(_user=Depends(require_admin)):
     with user_db() as (_, cur):
         cur.execute(
-            "SELECT user_id, user_name FROM users WHERE user_type = 'Main User' ORDER BY user_name"
-        )
-        main_users = cur.fetchall()
-        cur.execute(
             "SELECT id, function_name, btn_name FROM functions WHERE status = 'Active' ORDER BY id"
         )
         functions = cur.fetchall()
-        return {"main_users": main_users, "functions": functions}
+        return {"functions": functions}
 
 
 @router.get("")
@@ -142,8 +112,7 @@ def list_users(
     _user=Depends(require_admin),
 ):
     query = (
-        "SELECT user_id, user_name, user_login, role, user_status, user_type, "
-        "main_user_id, created_on FROM users"
+        "SELECT user_id, user_name, user_login, role, user_status, created_on FROM users"
     )
     params = []
     if value:
@@ -185,7 +154,7 @@ def get_user(user_id: int, _user=Depends(require_admin)):
         cur.execute(
             """
             SELECT user_id, user_name, user_login, role, user_status,
-                   user_type, main_user_id, created_on
+                   created_on
             FROM users WHERE user_id = %s
             """,
             (user_id,),
@@ -222,21 +191,15 @@ def create_user(data: UserWrite, user=Depends(require_admin)):
         cur.execute("SELECT user_id FROM users WHERE LOWER(user_login) = %s", (login,))
         if cur.fetchone():
             raise HTTPException(status_code=409, detail=f"User already created on {login}")
-        main_user_id = _validate_main_user(
-            cur, data.user_type, data.main_user_id
-        )
         functions, function_ids = _validate_permissions(cur, data.permissions)
         actor_id = _actor_id(cur, user)
         cur.execute(
             """
             INSERT INTO users
-                (user_type, main_user_id, user_name, user_login, user_pass,
-                 role, user_status, created_by)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                (user_name, user_login, user_pass, role, user_status, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s)
             """,
             (
-                data.user_type,
-                main_user_id,
                 data.user_name.strip(),
                 login,
                 data.password,
@@ -246,11 +209,6 @@ def create_user(data: UserWrite, user=Depends(require_admin)):
             ),
         )
         new_user_id = cur.lastrowid
-        if data.user_type == "Main User":
-            cur.execute(
-                "UPDATE users SET main_user_id = %s WHERE user_id = %s",
-                (new_user_id, new_user_id),
-            )
         _save_permissions(cur, new_user_id, data.permissions, functions, function_ids)
         _write_history(cur, actor_id, f"User '{data.user_name.strip()}' Created")
         con.commit()
@@ -270,7 +228,7 @@ def update_user(user_id: int, data: UserWrite, user=Depends(require_admin)):
     with user_db() as (con, cur):
         cur.execute(
             """
-            SELECT user_name, user_login, role, user_status, user_type, main_user_id
+            SELECT user_name, user_login, role, user_status
             FROM users WHERE user_id = %s
             """,
             (user_id,),
@@ -285,17 +243,12 @@ def update_user(user_id: int, data: UserWrite, user=Depends(require_admin)):
         if cur.fetchone():
             raise HTTPException(status_code=409, detail=f"User already created on {login}")
 
-        main_user_id = _validate_main_user(
-            cur, data.user_type, data.main_user_id, user_id
-        )
         functions, function_ids = _validate_permissions(cur, data.permissions)
         fields = (
             ("user_name", data.user_name.strip()),
             ("user_login", login),
             ("role", data.role),
             ("user_status", data.user_status),
-            ("user_type", data.user_type),
-            ("main_user_id", main_user_id),
         )
         changes = [
             f"{key} changed"
@@ -324,22 +277,12 @@ def update_user(user_id: int, data: UserWrite, user=Depends(require_admin)):
 def delete_user(user_id: int, user=Depends(require_admin)):
     with user_db() as (con, cur):
         cur.execute(
-            "SELECT user_name, user_type FROM users WHERE user_id = %s",
+            "SELECT user_name FROM users WHERE user_id = %s",
             (user_id,),
         )
         target = cur.fetchone()
         if not target:
             raise HTTPException(status_code=404, detail="User not found")
-        if target["user_type"] == "Main User":
-            cur.execute(
-                "SELECT user_id FROM users WHERE main_user_id = %s AND user_id <> %s LIMIT 1",
-                (user_id, user_id),
-            )
-            if cur.fetchone():
-                raise HTTPException(
-                    status_code=409,
-                    detail="Cannot delete a main user who has temporary users",
-                )
         actor_id = _actor_id(cur, user)
         cur.execute("DELETE FROM allowed_approvals WHERE user_id = %s", (user_id,))
         cur.execute("DELETE FROM commands WHERE user_id = %s", (user_id,))
