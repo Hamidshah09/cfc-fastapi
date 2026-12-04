@@ -96,8 +96,17 @@ def issue_token(data: TokenRequest):
         cur.close()
         con.close()
         raise HTTPException(status_code=403, detail="User account is inactive")
-    cur.execute("Select a.status, m.module_name from allowed_modules as a Join modules as m on a.module_id = m.module_id where user_id = %s;", (user['user_id'],))
-    user_modules = cur.fetchall()
+    cur.execute(
+        """
+        SELECT f.function_name, f.btn_name, a.status
+        FROM allowed_approvals AS a
+        JOIN functions AS f ON f.id = a.function_id
+        WHERE f.status = 'Active' AND a.status = 1 AND a.user_id = %s
+        ORDER BY f.id;
+        """,
+        (user["user_id"],),
+    )
+    allowed_commands = cur.fetchall()
     Query = """
             Select settings.setting_name, user_settings.setting_value 
             from user_settings 
@@ -128,6 +137,6 @@ def issue_token(data: TokenRequest):
             "role": user["role"],
             "user_status": user["user_status"],
         },
-        "allowed_modules":user_modules,
+        "allowed_commands": allowed_commands,
         "user_settings":user_settings
     }
