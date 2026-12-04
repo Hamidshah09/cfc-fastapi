@@ -107,20 +107,20 @@ def issue_token(data: TokenRequest):
         (user["user_id"],),
     )
     allowed_commands = cur.fetchall()
-    Query = """
-            Select settings.setting_name, user_settings.setting_value 
-            from user_settings 
-            join settings 
-                on user_settings.setting_id = settings.id 
-            where user_settings.user_id = %s;
-            """
-    cur.execute(Query, (user['user_id'],))
-    setting_data = cur.fetchall()
-    user_settings = {}
-    for row in setting_data:
-        user_settings[row['setting_name']] = row['setting_value']
-    cur.close()
-    con.close()
+    # Query = """
+    #         Select settings.setting_name, user_settings.setting_value 
+    #         from user_settings 
+    #         join settings 
+    #             on user_settings.setting_id = settings.id 
+    #         where user_settings.user_id = %s;
+    #         """
+    # cur.execute(Query, (user['user_id'],))
+    # setting_data = cur.fetchall()
+    # user_settings = {}
+    # for row in setting_data:
+    #     user_settings[row['setting_name']] = row['setting_value']
+    # cur.close()
+    # con.close()
     # Create JWT
     token = create_access_token({
         "sub": user["user_login"],
@@ -137,6 +137,5 @@ def issue_token(data: TokenRequest):
             "role": user["role"],
             "user_status": user["user_status"],
         },
-        "allowed_commands": allowed_commands,
-        "user_settings":user_settings
+        "allowed_commands": allowed_commands
     }
